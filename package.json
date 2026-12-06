@@ -2,13 +2,15 @@
     "name": "scf-bridge",
     "version": "1.0.0",
     "description": "A service that interlinks the Hypixel guild chat with Discord channels, as well as implements custom features.",
-    "main": "dist/index.js",
+    "main": "index.js",
     "scripts": {
-        "start": "node --env-file-if-exists=.env dist/index.js",
-        "test": "node --test tests/*.test.ts",
-        "build": "tsc -p tsconfig.build.json",
-        "check": "tsc",
-        "dev": "node --watch --env-file-if-exists=.env src/index.ts"
+        "start": "node index.js",
+        "test": "node ./tests/testParser.js"
+    },
+    "imports": {
+        "#root/*": "./*",
+        "#src/*": "./src/*",
+        "#shared/*": "./shared/*"
     },
     "repository": {
         "type": "git",
@@ -20,16 +22,18 @@
         "url": "https://github.com/SCF-Tools/SCF-Bridge/issues"
     },
     "homepage": "https://github.com/SCF-Tools/SCF-Bridge#readme",
-    "type": "module",
-    "engines": {
-        "node": ">=22.18.0"
-    },
     "dependencies": {
-        "discord.js": "^14.28.1",
-        "mineflayer": "^4.39.0"
+        "@discordjs/rest": "^2.6.0",
+        "@napi-rs/canvas": "^0.1.80",
+        "axios": "^1.12.2",
+        "chalk": "^4.1.2",
+        "discord-api-types": "^0.38.31",
+        "discord.js": "^14.22.1",
+        "dotenv": "^17.2.3",
+        "mineflayer": "^4.33.0",
+        "scf-api": "1.4.0"
     },
     "devDependencies": {
-        "@types/node": "^22.20.7",
-        "typescript": "~5.9.3"
+        "eslint-plugin-import": "^2.32.0"
     }
 }
