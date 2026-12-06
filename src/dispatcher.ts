@@ -1,13 +1,19 @@
-import type { BridgeEvent, Cancellation, ChatEvent, DispatchedEvent, ShutdownEvent } from './events.ts';
-
-export interface Approach {
-    readonly id: string;
-    beforeDispatch?(event: DispatchedEvent): Decision | Promise<Decision>;
-    handleEvent(event: DispatchedEvent): HandlingStatus | Promise<HandlingStatus>;
+export interface Event {
+    readonly type: string;
 }
 
-type EventEdit = Partial<Pick<ChatEvent, 'author' | 'channel' | 'text'> & Pick<ShutdownEvent, 'reason'>>;
-type Decision = { readonly cancel?: string; readonly edit?: EventEdit } | void;
+export interface Approach<E extends Event> {
+    readonly id: string;
+    beforeDispatch?(event: EventDraft<E>, metadata: DispatchMetadata): Decision<E> | Promise<Decision<E>>;
+    handleEvent(event: ReadonlyEvent<E>, metadata: DispatchMetadata): HandlingStatus | Promise<HandlingStatus>;
+}
+
+type EventDraft<T> = T extends object ? { -readonly [K in keyof T]: EventDraft<T[K]> } : T;
+export type ReadonlyEvent<T> = T extends object ? { readonly [K in keyof T]: ReadonlyEvent<T[K]> } : T;
+type Decision<E> = { readonly cancel?: string; readonly event?: E } | void;
+export type DispatchMetadata = Readonly<{
+    cancellation: Readonly<{ approach: string; reason: string }> | null;
+}>;
 type HandlingStatus = 'processed' | 'skipped';
 export type ProcessingStatus = HandlingStatus | 'error';
 export type DispatchError = Readonly<{
@@ -16,31 +22,31 @@ export type DispatchError = Readonly<{
     error: unknown;
 }>;
 
-export interface DispatchResult {
-    readonly event: DispatchedEvent;
+export interface DispatchResult<E extends Event> extends DispatchMetadata {
+    readonly event: ReadonlyEvent<E>;
     readonly results: Readonly<Partial<Record<string, ProcessingStatus>>>;
     readonly errors: readonly DispatchError[];
 }
 
-export function createDispatcher(approaches: readonly Approach[]) {
+export function createDispatcher<E extends Event>(approaches: readonly Approach<E>[]): Dispatch<E> {
     const registered = [...approaches];
     if (new Set(registered.map(({ id }) => id)).size !== registered.length) {
         throw new Error('Approach IDs must be unique.');
     }
 
-    return async function dispatch(input: BridgeEvent): Promise<DispatchResult> {
-        let current = { ...input };
-        if (current.flags) current.flags = Object.freeze({ ...current.flags });
+    return async function dispatch(input) {
+        let current = structuredClone(input);
         const errors: DispatchError[] = [];
         const results: Partial<Record<string, ProcessingStatus>> = Object.create(null);
-        let cancellation: Cancellation | null = null;
+        let cancellation: DispatchMetadata['cancellation'] = null;
 
         for (const approach of registered) {
             if (!approach.beforeDispatch) continue;
 
             try {
-                const decision = await approach.beforeDispatch(Object.freeze({ ...current, cancellation }));
-                if (decision?.edit) current = editEvent(current, decision.edit);
+                const draft = structuredClone(current);
+                const decision = await approach.beforeDispatch(draft as EventDraft<E>, Object.freeze({ cancellation }));
+                current = structuredClone(decision?.event ?? draft);
                 if (decision?.cancel !== undefined && !cancellation) {
                     cancellation = Object.freeze({ approach: approach.id, reason: decision.cancel });
                 }
@@ -50,10 +56,11 @@ export function createDispatcher(approaches: readonly Approach[]) {
             }
         }
 
-        const event = Object.freeze({ ...current, cancellation });
+        const event = freezeEvent(current);
+        const metadata = Object.freeze({ cancellation });
         const outcomes = await Promise.all(registered.map(async (approach) => {
             try {
-                return { approach: approach.id, status: await approach.handleEvent(event) };
+                return { approach: approach.id, status: await approach.handleEvent(event, metadata) };
             } catch (error) {
                 return { approach: approach.id, status: 'error' as const, error };
             }
@@ -65,19 +72,16 @@ export function createDispatcher(approaches: readonly Approach[]) {
             }
         }
 
-        return { event, results, errors };
+        return { event, cancellation, results, errors };
     };
 }
 
-function editEvent(event: BridgeEvent, edit: EventEdit): BridgeEvent {
-    if (event.type === 'SHUTDOWN') return { ...event, reason: edit.reason ?? event.reason };
-
-    return {
-        ...event,
-        author: edit.author ?? event.author,
-        channel: edit.channel ?? event.channel,
-        text: edit.text ?? event.text
-    };
+function freezeEvent<T>(value: T): ReadonlyEvent<T> {
+    if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+        Object.freeze(value);
+        for (const child of Object.values(value)) freezeEvent(child);
+    }
+    return value as ReadonlyEvent<T>;
 }
 
-export type Dispatch = ReturnType<typeof createDispatcher>;
+export type Dispatch<E extends Event> = (event: E) => Promise<DispatchResult<E>>;

@@ -1,8 +1,8 @@
 import { once } from 'node:events';
 import { ChannelType, Client, Events, GatewayIntentBits, PermissionFlagsBits, escapeMarkdown } from 'discord.js';
-import type { Message, TextChannel } from 'discord.js';
-import type { Approach, Dispatch } from '../dispatcher.ts';
-import type { ChatChannel, ChatChannels, DispatchedEvent } from '../events.ts';
+import type { Message } from 'discord.js';
+import type { Approach, Dispatch, DispatchMetadata, ReadonlyEvent } from '../dispatcher.ts';
+import type { BridgeEvent, ChatChannel, ChatChannels } from '../events.ts';
 
 interface DiscordConfig {
     readonly token: string;
@@ -10,8 +10,8 @@ interface DiscordConfig {
     readonly channels: ChatChannels;
 }
 
-export class DiscordApproach implements Approach {
-    readonly id = 'discord';
+export class DiscordApproach implements Approach<BridgeEvent> {
+    readonly id: string;
     private readonly client = new Client({
         intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
     });
@@ -19,14 +19,15 @@ export class DiscordApproach implements Approach {
     private readonly config: DiscordConfig;
     private readonly lifecycle = new AbortController();
 
-    constructor(config: DiscordConfig) {
+    constructor(id: string, config: DiscordConfig) {
+        this.id = id;
         this.config = config;
     }
 
-    async start(dispatch: Dispatch) {
-        this.client.on(Events.Error, (error) => console.error('[discord] Client error', error));
+    async start(dispatch: Dispatch<BridgeEvent>) {
+        this.client.on(Events.Error, (error) => console.error(`[${this.id}] Client error`, error));
         this.client.on(Events.MessageCreate, (message) => {
-            this.receive(message, dispatch).catch((error: unknown) => console.error('[discord] Ingress failed', error));
+            this.receive(message, dispatch).catch((error: unknown) => console.error(`[${this.id}] Ingress failed`, error));
         });
 
         await this.client.login(this.config.token);
@@ -51,7 +52,7 @@ export class DiscordApproach implements Approach {
             scopes.push([id, scope]);
         }
         for (const [id, scope] of scopes) this.scopes.set(id, scope);
-        console.info('[discord] Relay channels ready');
+        console.info(`[${this.id}] Relay channels ready`);
     }
 
     stop() {
@@ -60,8 +61,10 @@ export class DiscordApproach implements Approach {
         return this.client.destroy();
     }
 
-    async handleEvent(event: DispatchedEvent) {
-        if (event.type !== 'minecraft.message' || event.cancellation || !this.client.isReady()) return 'skipped';
+    async handleEvent(event: ReadonlyEvent<BridgeEvent>, { cancellation }: DispatchMetadata) {
+        if (event.type !== 'chat.message' || event.source === this.id || cancellation || !this.client.isReady()) {
+            return 'skipped';
+        }
 
         const id = this.config.channels[event.channel];
         if (!id || !this.scopes.has(id)) return 'skipped';
@@ -75,24 +78,20 @@ export class DiscordApproach implements Approach {
         return 'processed';
     }
 
-    private async receive(message: Message, dispatch: Dispatch) {
+    private async receive(message: Message, dispatch: Dispatch<BridgeEvent>) {
         const scope = this.scopes.get(message.channelId);
         if (!scope || message.guildId !== this.config.guildId || message.author.bot || message.webhookId) return;
 
         const text = message.cleanContent.trim();
         if (!text) return;
 
-        const result = await dispatch({
-            type: 'discord.message',
-            source: 'discord',
+        await dispatch({
+            type: 'chat.message',
+            source: this.id,
             channel: scope,
             authorId: message.author.id,
             author: message.member?.displayName ?? message.author.username,
             text
         });
-        
-        if (!result.event.cancellation && result.results.minecraft === 'skipped') {
-            console.warn('[discord] Minecraft skipped a relay message');
-        }
     }
 }

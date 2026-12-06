@@ -1,16 +1,14 @@
 export type ChatChannel = 'guild' | 'officer';
 export type ChatChannels = Readonly<Partial<Record<ChatChannel, string>>>;
 
-interface ChatMessage {
-    readonly flags?: Readonly<Record<string, never>>;
+export interface ChatEvent {
+    readonly type: 'chat.message';
+    readonly source: string;
     readonly channel: ChatChannel;
     readonly author: string;
+    readonly authorId?: string;
     readonly text: string;
 }
-
-export type ChatEvent =
-    | (ChatMessage & { readonly type: 'discord.message'; readonly source: 'discord'; readonly authorId: string })
-    | (ChatMessage & { readonly type: 'minecraft.message'; readonly source: 'minecraft' });
 
 export interface ShutdownEvent {
     readonly type: 'SHUTDOWN';
@@ -19,7 +17,9 @@ export interface ShutdownEvent {
     readonly flags: Readonly<{ zombie: boolean }>;
 }
 
-export type BridgeEvent = ChatEvent | ShutdownEvent;
+export interface BridgeEvents {
+    'chat.message': ChatEvent;
+    SHUTDOWN: ShutdownEvent;
+}
 
-export type Cancellation = Readonly<{ approach: string; reason: string }>;
-export type DispatchedEvent = BridgeEvent & { readonly cancellation: Cancellation | null };
+export type BridgeEvent = BridgeEvents[keyof BridgeEvents];

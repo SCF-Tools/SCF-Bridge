@@ -32,16 +32,21 @@ a Minecraft reconnect after ten seconds. A detected Hypixel ban or mute emits `S
 ## Add an approach
 
 Register a factory with a unique approach ID in `src/index.ts`. The approach can expose `start` and `stop`
-and uses its single `handleEvent` function to select events by `type`. A `beforeDispatch` hook can return
-`{ edit: { author: 'LinkedName' } }` or `{ cancel: 'reason' }`. Edits are visible to later hooks and handlers.
-The dispatcher awaits hooks in registration order and preserves the first cancellation. A hook error cancels
-the event if it was still active.
+and uses its single `handleEvent(event, metadata)` function to select events by `type`. The relay accepts
+any event schema with a string `type`. Use plain objects, arrays, and primitive values for event data.
+Features can declare additional event types by extending the application’s `BridgeEvents` interface.
 
-Every approach receives the finalized event concurrently and decides how to handle it. Transport handlers skip cancelled
-messages. The dispatch result contains the event metadata, the `results` map keyed by approach ID
+A `beforeDispatch(event, metadata)` hook receives a mutable draft. For example, narrow to `chat.message`, then
+assign `event.author = 'LinkedName'`. Hooks may also return `{ event: replacement }` to replace the entire event,
+including its type, or `{ cancel: 'reason' }` to cancel it. The dispatcher awaits hooks in registration order.
+The first cancellation is preserved separately from the event. If a hook throws, its draft is discarded and the
+event is cancelled if it was still active.
+
+Every approach receives the finalized event concurrently and decides how to handle it. Chat transports skip cancelled
+messages and their own emissions. The dispatch result contains the finalized event, cancellation, the `results` map keyed by approach ID
 (`processed`, `skipped`, or `error`), and an `errors` list with the approach and phase for each exception.
 For Minecraft, `processed` means the chat command was submitted to Mineflayer.
 
 `relay.restart('minecraft')` rebuilds Minecraft, and `relay.restart()` rebuilds the full stack in the same process.
-`relay.stop()` closes all approaches. An uncancelled `SHUTDOWN` with `flags.zombie: false` closes all approaches
-and exits with status 1 so an external supervisor can restart the process.
+`relay.stop()` closes all approaches. The application handles `SHUTDOWN` after dispatch. An uncancelled event
+with `flags.zombie: false` closes all approaches and exits with status 1 so an external supervisor can restart it.

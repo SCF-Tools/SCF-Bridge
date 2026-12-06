@@ -1,25 +1,28 @@
 import { createDispatcher } from './dispatcher.ts';
-import type { Approach, Dispatch, DispatchResult } from './dispatcher.ts';
-import type { BridgeEvent, ShutdownEvent } from './events.ts';
+import type { Approach, Dispatch, DispatchResult, Event } from './dispatcher.ts';
 
-export interface ManagedApproach extends Approach {
-    start?(dispatch: Dispatch): void | Promise<void>;
+export interface ManagedApproach<E extends Event> extends Approach<E> {
+    start?(dispatch: Dispatch<E>): void | Promise<void>;
     stop?(): void | Promise<void>;
 }
 
-type ApproachFactories = Readonly<Record<string, () => ManagedApproach>>;
+type ApproachFactories<E extends Event> = Readonly<Record<string, () => ManagedApproach<E>>>;
+type AfterDispatch<E extends Event> = (
+    result: DispatchResult<E>,
+    stop: (id?: string) => Promise<boolean>
+) => void | Promise<void>;
 
-export class Relay {
-    private readonly factories: ApproachFactories;
-    private readonly active = new Map<string, ManagedApproach>();
-    private readonly onShutdown: (event: ShutdownEvent) => void;
-    private dispatcher = createDispatcher([]);
-    private pending = Promise.resolve();
+export class Relay<E extends Event> {
+    private readonly factories: ApproachFactories<E>;
+    private readonly active = new Map<string, ManagedApproach<E>>();
+    private readonly afterDispatch?: AfterDispatch<E>;
+    private dispatcher = createDispatcher<E>([]);
+    private pending = Promise.resolve<unknown>(undefined);
     private terminated = false;
 
-    constructor(factories: ApproachFactories, onShutdown: (event: ShutdownEvent) => void) {
+    constructor(factories: ApproachFactories<E>, afterDispatch?: AfterDispatch<E>) {
         this.factories = { ...factories };
-        this.onShutdown = onShutdown;
+        this.afterDispatch = afterDispatch;
     }
 
     start() {
@@ -40,38 +43,31 @@ export class Relay {
         });
     }
 
-    stop() {
-        return this.enqueue(() => this.stopAll());
+    stop(id?: string) {
+        return this.enqueue(() => this.stopTarget(id));
     }
 
-    async dispatch(input: BridgeEvent): Promise<DispatchResult> {
-        const source = this.active.get(input.source);
+    dispatch(input: E): Promise<DispatchResult<E>> {
+        return this.emit(input);
+    }
+
+    private async emit(input: E, origin?: ManagedApproach<E>): Promise<DispatchResult<E>> {
         const result = await this.dispatcher(input);
         for (const { approach, phase, error } of result.errors) {
             console.error(`[${approach}] ${phase} failed for ${input.type}`, error);
         }
 
-        const event = result.event;
-        if (event.type === 'SHUTDOWN' && !event.cancellation) {
-            // Schedule lifecycle work after dispatch so emitters can receive their result during startup.
-            this.enqueue(async () => {
-                if (this.terminated || this.active.get(event.source) !== source) return;
-                console.warn(`[${event.source}] Shutdown: ${event.reason}`);
-                if (event.flags.zombie) {
-                    await this.stopApproaches([event.source]);
-                    return;
-                }
-                try {
-                    await this.stopAll();
-                } finally {
-                    this.onShutdown(event);
-                }
-            }).catch((error: unknown) => console.error('Relay shutdown failed', error));
+        if (this.afterDispatch) {
+            void Promise.resolve().then(() => this.afterDispatch?.(result, (id) => this.enqueue(async () => {
+                if (this.terminated || (origin && this.active.get(origin.id) !== origin)) return false;
+                await this.stopTarget(id);
+                return true;
+            }))).catch((error: unknown) => console.error(`After-dispatch work failed for ${input.type}`, error));
         }
         return result;
     }
 
-    private enqueue(operation: () => Promise<void>) {
+    private enqueue<T>(operation: () => Promise<T>) {
         const next = this.pending.then(operation);
         this.pending = next.catch(() => {});
         return next;
@@ -104,7 +100,7 @@ export class Relay {
         try {
             await approach.start?.((event) => {
                 if (this.active.get(id) !== approach) return Promise.reject(new Error(`Approach ${id} has stopped.`));
-                return this.dispatch(event);
+                return this.emit(event, approach);
             });
         } catch (error) {
             try {
@@ -129,7 +125,7 @@ export class Relay {
     }
 
     private refreshDispatcher() {
-        const approaches: ManagedApproach[] = [];
+        const approaches: ManagedApproach<E>[] = [];
         for (const id of Object.keys(this.factories)) {
             const approach = this.active.get(id);
             if (approach) approaches.push(approach);
@@ -137,7 +133,12 @@ export class Relay {
         this.dispatcher = createDispatcher(approaches);
     }
 
-    private async stopAll() {
+    private async stopTarget(id?: string) {
+        if (id !== undefined) {
+            if (!Object.hasOwn(this.factories, id)) throw new Error(`Unknown approach: ${id}`);
+            await this.stopApproaches([id]);
+            return;
+        }
         this.terminated = true;
         await this.stopApproaches([...this.active.keys()]);
     }
