@@ -2,7 +2,7 @@ import mineflayer from 'mineflayer';
 import type { Bot } from 'mineflayer';
 import type { Approach, Dispatch } from '../dispatcher.ts';
 import type { ChatChannels, DispatchedEvent } from '../events.ts';
-import { formatMinecraftChat, parseHypixelChat } from './hypixel-chat.ts';
+import { formatMinecraftChat, hypixelKickRestriction, isHypixelMute, parseHypixelChat } from './hypixel-chat.ts';
 
 interface MinecraftConfig {
     readonly username: string;
@@ -12,6 +12,7 @@ interface MinecraftConfig {
 export class MinecraftApproach implements Approach {
     readonly id = 'minecraft';
     private bot?: Bot;
+    private loggedIn = false;
     private ready = false;
     private reconnect?: NodeJS.Timeout;
     private readonly config: MinecraftConfig;
@@ -23,16 +24,19 @@ export class MinecraftApproach implements Approach {
     }
 
     start(dispatch: Dispatch) {
-        if (!this.bot && !this.reconnect) this.connect(dispatch);
+        if (!this.bot && !this.reconnect) this.tryConnect(dispatch);
     }
 
-    stop() {
+    async stop() {
         clearTimeout(this.reconnect);
         this.reconnect = undefined;
         const bot = this.bot;
+        const ended = bot && this.loggedIn ? new Promise<void>((resolve) => bot.once('end', () => resolve())) : undefined;
         this.bot = undefined;
+        this.loggedIn = false;
         this.ready = false;
         bot?.end('shutdown');
+        await ended;
     }
 
     handleEvent(event: DispatchedEvent) {
@@ -58,42 +62,61 @@ export class MinecraftApproach implements Approach {
             viewDistance: 'tiny'
         });
         this.bot = bot;
-        let kicked = false;
+        let restricted = false;
+        const shutdown = (restriction: 'ban' | 'mute') => {
+            if (restricted) return;
+            restricted = true;
+            this.ready = false;
+            dispatch({
+                type: 'SHUTDOWN',
+                source: this.id,
+                reason: `Hypixel ${restriction} detected`,
+                flags: { zombie: true }
+            }).catch((error: unknown) => console.error('[minecraft] Shutdown dispatch failed', error));
+        };
 
         bot.once('login', () => {
-            if (this.bot !== bot) bot.end('shutdown');
+            if (this.bot !== bot) {
+                bot.end('shutdown');
+                return;
+            }
+            this.loggedIn = true;
         });
         bot.once('spawn', () => {
-            if (this.bot !== bot || kicked) return;
+            if (this.bot !== bot || restricted) return;
             this.ready = true;
             console.info(`[minecraft] Ready as ${bot.username}`);
         });
-        bot.on('error', (error) => console.error('[minecraft] Client error', error));
-        bot.on('kicked', () => {
+        bot.on('error', (error) => {
+            console.error('[minecraft] Client error', error);
+            if (this.bot === bot && !this.loggedIn && !restricted) {
+                this.bot = undefined;
+                bot.end('reconnect');
+                this.scheduleReconnect(dispatch);
+            }
+        });
+        bot.on('kicked', (reason) => {
             if (this.bot !== bot) return;
             this.ready = false;
-            kicked = true;
-            console.warn('[minecraft] Kicked by Hypixel. Restart the bridge after checking the account.');
+            const restriction = hypixelKickRestriction(reason);
+            if (restriction) shutdown(restriction);
+            else console.warn('[minecraft] Kicked by Hypixel. Reconnecting after disconnect.');
         });
         bot.once('end', (reason) => {
             if (this.bot !== bot) return;
+            this.loggedIn = false;
             this.ready = false;
             this.bot = undefined;
             console.warn(`[minecraft] Disconnected (${reason})`);
-            if (kicked) return;
-
-            this.reconnect = setTimeout(() => {
-                this.reconnect = undefined;
-                try {
-                    this.connect(dispatch);
-                } catch (error) {
-                    console.error('[minecraft] Reconnect failed', error);
-                    this.stop();
-                }
-            }, 10_000);
+            if (!restricted) this.scheduleReconnect(dispatch);
         });
         bot.on('messagestr', (line) => {
-            if (this.bot !== bot || !this.ready) return;
+            if (this.bot !== bot || restricted) return;
+            if (isHypixelMute(line)) {
+                shutdown('mute');
+                return;
+            }
+            if (!this.ready) return;
 
             const chat = parseHypixelChat(line);
             if (!chat || !this.channels[chat.channel] || chat.author.toLowerCase() === bot.username.toLowerCase()) return;
@@ -101,5 +124,21 @@ export class MinecraftApproach implements Approach {
             dispatch({ type: 'minecraft.message', source: 'minecraft', ...chat })
                 .catch((error: unknown) => console.error('[minecraft] Ingress failed', error));
         });
+    }
+
+    private scheduleReconnect(dispatch: Dispatch) {
+        this.reconnect = setTimeout(() => {
+            this.reconnect = undefined;
+            this.tryConnect(dispatch);
+        }, 10_000);
+    }
+
+    private tryConnect(dispatch: Dispatch) {
+        try {
+            this.connect(dispatch);
+        } catch (error) {
+            console.error('[minecraft] Connection failed', error);
+            this.scheduleReconnect(dispatch);
+        }
     }
 }
