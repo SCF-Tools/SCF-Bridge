@@ -11,9 +11,9 @@ export default {
     async run(command: CommandContext) {
         const { channel, send } = command;
         try {
-            const { text, description } = getFetchur();
+            const { text } = getFetchur();
 
-            send(`/${channel} Fetchur Requests: ${text} | Description: ${description}`);
+            send(`/${channel} Fetchur Requests: ${text}`);
         } catch (error) {
             warn(error);
             send(`/${channel} [ERROR] ${error || 'Something went wrong..'}`);
