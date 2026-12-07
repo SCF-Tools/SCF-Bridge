@@ -16,16 +16,16 @@ export default {
     async run(command: CommandContext) {
         const { channel, args: rawArgs, send } = command;
         let { username } = command;
-        const { getUUID, hypixel } = command.services;
+        const { mojang, hypixel } = command.services;
         username = rawArgs[0] || username;
 
         try {
-            const uuid = await getUUID(username);
+            const uuid = (await mojang.getUser(username)).uuid;
             const guild = await hypixel.getGuild('player', uuid);
-            if(guild?.members == undefined){
+            if (!guild) {
                 throw "Player is not in a guild!";
             }
-            const player = (guild?.members ?? {}).find((member) => member.uuid == uuid);
+            const player = guild.members.find((member) => member.uuid === uuid);
 
             if (player === undefined) {
                 // eslint-disable-next-line no-throw-literal

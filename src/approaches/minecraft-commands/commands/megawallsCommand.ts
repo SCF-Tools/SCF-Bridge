@@ -1,3 +1,4 @@
+import { getMegaWallsStats } from '../hypixel-stats.ts';
 import type { CommandContext } from "../command.ts";
 import { warn } from "../log.ts";
 
@@ -16,14 +17,13 @@ export default {
     async run(command: CommandContext) {
         const { channel, args: rawArgs, send } = command;
         let { username } = command;
-        const { getUUID, hypixel } = command.services;
+        const { mojang, hypixel } = command.services;
         try {
             username = rawArgs[0] || username;
 
-            let uuid = await getUUID(username);
-            const { stats } = await hypixel.getPlayer(uuid);
-            const megawalls = (stats as { megawalls?: Record<string, number | string> } | undefined)?.megawalls;
-            if (!megawalls) throw new Error('Player has never played Mega Walls.');
+            const uuid = (await mojang.getUser(username)).uuid;
+            const player = await hypixel.getPlayer(uuid);
+            const megawalls = getMegaWallsStats(player?.stats?.Walls3);
 
             const {
                 selectedClass = 'None',

@@ -1,3 +1,4 @@
+import { getUHCStats } from '../hypixel-stats.ts';
 import type { CommandContext } from "../command.ts";
 import { warn } from "../log.ts";
 
@@ -16,19 +17,18 @@ export default {
     async run(command: CommandContext) {
         const { channel, args: rawArgs, send } = command;
         let { username } = command;
-        const { getUUID, hypixel } = command.services;
+        const { mojang, hypixel } = command.services;
         try {
             username = rawArgs[0] || username;
 
-            let uuid = await getUUID(username);
+            const uuid = (await mojang.getUser(username)).uuid;
             const player = await hypixel.getPlayer(uuid);
 
-            const uhc = player.stats?.uhc;
-            if (!uhc) throw new Error("Player has never played UHC.");
+            const uhc = getUHCStats(player?.stats?.UHC);
             const { starLevel, KDRatio, wins, headsEaten } = uhc;
 
             send(
-                `/${channel} [${starLevel}✫] ${player.nickname} | KDR: ${KDRatio} | W: ${wins} | Heads: ${headsEaten}`
+                `/${channel} [${starLevel}✫] ${player?.displayname ?? username} | KDR: ${KDRatio} | W: ${wins} | Heads: ${headsEaten}`
             );
         } catch (error) {
             warn(error);

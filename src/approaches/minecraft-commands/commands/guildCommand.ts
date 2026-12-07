@@ -23,6 +23,7 @@ export default {
                 .join(' ');
 
             const guild = await hypixel.getGuild('name', guildName);
+            if (!guild) throw 'Guild does not exist.';
 
             send(
                 `/${channel} Guild ${guildName} | Tag: [${guild.tag}] | Members: ${guild.members.length} | Level: ${

@@ -17,11 +17,11 @@ export default {
     async run(command: CommandContext) {
         const { channel, args: rawArgs, send } = command;
         let { username } = command;
-        const { getLatestProfile } = command.services;
+        const { hypixel } = command.services;
         try {
             username = rawArgs[0] || username;
 
-            const data = await getLatestProfile(username);
+            const data = await hypixel.skyblock.getLatest(username);
 
             username = formatUsername(username, data.profileData?.game_mode);
 

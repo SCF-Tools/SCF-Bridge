@@ -17,19 +17,19 @@ export default {
     async run(command: CommandContext) {
         const { channel, args: rawArgs, send } = command;
         let { username } = command;
-        const { getUUID, getRawPlayer } = command.services;
+        const { mojang, hypixel } = command.services;
         try {
             username = rawArgs[0] || username;
-            let uuid = await getUUID(username);
+            let uuid = (await mojang.getUser(username)).uuid;
 
-            const response = await getRawPlayer(uuid);
+            const player = await hypixel.getPlayer(uuid);
 
-            if (response.player === null) {
+            if (!player) {
                 // eslint-disable-next-line no-throw-literal
                 throw 'This player has never joined Hypixel.';
             }
 
-            const woolWars = response?.player?.stats?.WoolGames?.wool_wars?.stats;
+            const woolWars = player.stats?.WoolGames?.wool_wars?.stats;
 
             if (woolWars == undefined) {
                 // eslint-disable-next-line no-throw-literal
@@ -37,7 +37,7 @@ export default {
             }
 
             const { wins = 0, games_played = 0, kills = 0, deaths = 0, blocks_broken = 0, wool_placed = 0 } = woolWars;
-            const experience = response.player?.stats?.WoolGames?.progression?.experience ?? 0;
+            const experience = player.stats?.WoolGames?.progression?.experience ?? 0;
             const level = getWoolWarsStar(experience);
 
             send(

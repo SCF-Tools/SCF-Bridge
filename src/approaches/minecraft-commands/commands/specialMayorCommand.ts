@@ -1,4 +1,4 @@
-import { getElection, getSkyblockYear } from "../data/functions/getElection.ts";
+import { getSkyblockYear } from "../data/functions/getElection.ts";
 import { warn } from "../log.ts";
 import type { CommandContext } from "../command.ts";
 
@@ -17,9 +17,9 @@ export default {
 
     async run(command: CommandContext) {
         const { channel, send } = command;
-        const { hypixelRequest } = command.services;
+        const { hypixel } = command.services;
         try {
-            const election = await getElection(hypixelRequest).catch(() => null);
+            const election = await hypixel.skyblock.getElection();
             const year = election?.current?.year ?? getSkyblockYear();
 
             const yearsUntil = (8 - (year % 8)) % 8;
