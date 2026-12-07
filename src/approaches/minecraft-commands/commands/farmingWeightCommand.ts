@@ -25,7 +25,7 @@ export default {
 
             const { data } = await axios.get<{ profiles?: { profileId: string; totalWeight?: number }[] }>(
                 `https://api.elitebot.dev/Weight/${player_uuid}`, { timeout: 15_000 }
-            ).catch(() => { throw 'No player with that IGN found.'; });
+            ).catch(() => { throw 'Player not found!'; });
 
             const top = (data?.profiles ?? []).reduce<{ profileId: string; totalWeight?: number } | undefined>(
                 (best, profile) => (profile.totalWeight ?? 0) >= (best?.totalWeight ?? 0) ? profile : best,

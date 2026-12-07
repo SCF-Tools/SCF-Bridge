@@ -26,7 +26,7 @@ export default {
                 });
 
                 if (!response.data.name){
-                    send(`/${channel} [ERROR] Player not found.`);
+                    send(`/${channel} Player not found!`);
                     return;
                 }
 
