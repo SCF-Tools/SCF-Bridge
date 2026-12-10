@@ -1,7 +1,0 @@
-.git
-.env
-.env.*
-auth-cache
-dist
-node_modules
-npm-debug.log*
