@@ -26,33 +26,20 @@ export default {
 
             username = formatUsername(username, data.profileData?.game_mode);
 
-            const dungeons = getDungeons(data.profile);
+            const dungeons = await getDungeons(data.profile);
 
             if (dungeons == null) {
                 // eslint-disable-next-line no-throw-literal
                 throw `${username} has never played dungeons on ${data.profileData.cute_name}.`;
             }
 
-            const { floors, MASTER_MODE_FLOORS } = dungeons.catacombs;
-            const completions = [...Object.values(floors), ...Object.values(MASTER_MODE_FLOORS)]
-                .reduce((total, floor) => total + floor.completions, 0);
-
-            const level = (dungeons.catacombs.skill.levelWithProgress || 0).toFixed(2);
-            const classAvrg = (
-                Object.values(dungeons.classes).reduce(
-                    (total, { levelWithProgress = 0 }) => total + levelWithProgress,
-                    0
-                ) / Object.keys(dungeons.classes).length
-            ).toFixed(2);
-
-            const SR = completions ? (dungeons.secrets_found / completions).toFixed(2) : 'N/A';
+            const { classes, level, secrets, completions } = dungeons;
+            const average = classes.reduce((total, entry) => total + entry.levelWithProgress, 0) / classes.length;
+            const classLevels = classes.map(({ name, level }) => `${level}${name[0]?.toUpperCase()}`).join(', ');
+            const secretsPerRun = completions ? (secrets / completions).toFixed(2) : 'N/A';
 
             send(
-                `/${channel} ${username}'s Catacombs: ${level} | Class Average: ${classAvrg} (${
-                    dungeons.classes.healer.level
-                }H, ${dungeons.classes.mage.level}M, ${dungeons.classes.berserk.level}B, ${dungeons.classes.archer.level}A, ${
-                    dungeons.classes.tank.level
-                }T) | Secrets: ${formatNumber(dungeons.secrets_found ?? 0, 1)} (${SR} S/R)`
+                `/${channel} ${username}'s Catacombs: ${level.toFixed(2)} | Class Average: ${average.toFixed(2)} (${classLevels}) | Secrets: ${formatNumber(secrets, 1)} (${secretsPerRun} S/R)`
             );
         } catch (error) {
             warn(error);
